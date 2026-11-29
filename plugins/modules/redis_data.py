@@ -55,6 +55,7 @@ options:
 
 extends_documentation_fragment:
   - community.general._redis.documentation
+  - community.general._redis.db
   - community.general._attributes
 
 seealso:
@@ -128,6 +129,7 @@ msg:
 """
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.common.text.converters import to_bytes, to_text
 
 from ansible_collections.community.general.plugins.module_utils._redis import (
     RedisAnsible,
@@ -140,6 +142,7 @@ def main():
     redis_auth_args = redis_auth_argument_spec()
     module_args = dict(
         key=dict(type="str", required=True, no_log=False),
+        db=dict(type="int", default=0),
         value=dict(type="str"),
         expiration=dict(type="int"),
         non_existing=dict(type="bool"),
@@ -187,6 +190,7 @@ def main():
             else:
                 msg = f"Deleted key: {key}"
                 result["msg"] = msg
+                result["changed"] = True
                 module.exit_json(**result)
         try:
             ret = redis.connection.delete(key)
@@ -212,14 +216,21 @@ def main():
         result["msg"] = msg
         module.fail_json(**result)
 
-    result["old_value"] = old_value
-    if old_value == value and keepttl is not False and px is None:
+    result["old_value"] = None if old_value is None else to_text(old_value, errors="surrogateescape")
+    if old_value == to_bytes(value) and keepttl is not False and px is None:
         msg = f"Key {key} already has desired value"
         result["msg"] = msg
         result["value"] = value
         module.exit_json(**result)
     if module.check_mode:
+        if nx and old_value is not None:
+            result["msg"] = f"Could not set key: {key}. Key already present."
+            module.fail_json(**result)
+        if xx and old_value is None:
+            result["msg"] = f"Could not set key: {key}. Key not present."
+            module.fail_json(**result)
         result["msg"] = f"Set key: {key}"
+        result["changed"] = True
         result["value"] = value
         module.exit_json(**result)
     try:

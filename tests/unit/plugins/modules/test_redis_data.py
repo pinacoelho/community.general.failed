@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import redis
 from ansible_collections.community.internal_test_tools.tests.unit.plugins.modules.utils import set_module_args
 from redis import __version__
 
@@ -39,7 +40,7 @@ def test_redis_data_key(capfd, mocker):
             "_ansible_check_mode": False,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         mocker.patch("redis.Redis.set", return_value=True)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -65,7 +66,7 @@ def test_redis_data_existing_key_nx(capfd, mocker):
             "_ansible_check_mode": False,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         mocker.patch("redis.Redis.set", return_value=None)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -111,7 +112,7 @@ def test_redis_data_delete_present_key(capfd, mocker):
     with set_module_args(
         {"login_host": "localhost", "login_user": "root", "login_password": "secret", "key": "foo", "state": "absent"}
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         mocker.patch("redis.Redis.delete", return_value=1)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -169,7 +170,7 @@ def test_redis_data_key_no_username(capfd, mocker):
             "_ansible_check_mode": False,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         mocker.patch("redis.Redis.set", return_value=True)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -192,7 +193,7 @@ def test_redis_delete_key_no_username(capfd, mocker):
             "_ansible_check_mode": False,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         mocker.patch("redis.Redis.delete", return_value=1)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -235,7 +236,7 @@ def test_redis_set_key_check_mode_nochange(capfd, mocker):
             "_ansible_check_mode": True,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         with pytest.raises(SystemExit):
             redis_data.main()
     out, err = capfd.readouterr()
@@ -258,6 +259,7 @@ def test_redis_set_key_check_mode_delete_nx(capfd, mocker):
             "_ansible_check_mode": True,
         }
     ):
+        redis_set = mocker.patch("redis.Redis.set")
         mocker.patch("redis.Redis.get", return_value=None)
         with pytest.raises(SystemExit):
             redis_data.main()
@@ -267,6 +269,8 @@ def test_redis_set_key_check_mode_delete_nx(capfd, mocker):
     assert json.loads(out)["msg"] == "Set key: foo"
     assert json.loads(out)["value"] == "baz"
     assert json.loads(out)["old_value"] is None
+    assert json.loads(out)["changed"]
+    redis_set.assert_not_called()
 
 
 def test_redis_set_key_check_mode_delete(capfd, mocker):
@@ -280,7 +284,8 @@ def test_redis_set_key_check_mode_delete(capfd, mocker):
             "_ansible_check_mode": True,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        redis_set = mocker.patch("redis.Redis.set")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         with pytest.raises(SystemExit):
             redis_data.main()
     out, err = capfd.readouterr()
@@ -289,6 +294,8 @@ def test_redis_set_key_check_mode_delete(capfd, mocker):
     assert json.loads(out)["msg"] == "Set key: foo"
     assert json.loads(out)["value"] == "baz"
     assert json.loads(out)["old_value"] == "bar"
+    assert json.loads(out)["changed"]
+    redis_set.assert_not_called()
 
 
 def test_redis_set_key_check_mode(capfd, mocker):
@@ -302,7 +309,8 @@ def test_redis_set_key_check_mode(capfd, mocker):
             "_ansible_check_mode": True,
         }
     ):
-        mocker.patch("redis.Redis.get", return_value="bar")
+        redis_set = mocker.patch("redis.Redis.set")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
         with pytest.raises(SystemExit):
             redis_data.main()
     out, err = capfd.readouterr()
@@ -311,3 +319,160 @@ def test_redis_set_key_check_mode(capfd, mocker):
     assert json.loads(out)["msg"] == "Set key: foo"
     assert json.loads(out)["value"] == "baz"
     assert json.loads(out)["old_value"] == "bar"
+    assert json.loads(out)["changed"]
+    redis_set.assert_not_called()
+
+
+def test_redis_delete_key_check_mode(capfd, mocker):
+    with set_module_args(
+        {
+            "login_host": "localhost",
+            "login_password": "secret",
+            "key": "foo",
+            "state": "absent",
+            "_ansible_check_mode": True,
+        }
+    ):
+        mocker.patch("redis.Redis.get", return_value=b"bar")
+        redis_delete = mocker.patch("redis.Redis.delete")
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    out, err = capfd.readouterr()
+    print(out)
+    assert not err
+    assert json.loads(out)["msg"] == "Deleted key: foo"
+    assert json.loads(out)["changed"]
+    redis_delete.assert_not_called()
+
+
+def test_redis_delete_key_check_mode_not_present(capfd, mocker):
+    with set_module_args(
+        {
+            "login_host": "localhost",
+            "login_password": "secret",
+            "key": "foo",
+            "state": "absent",
+            "_ansible_check_mode": True,
+        }
+    ):
+        mocker.patch("redis.Redis.get", return_value=None)
+        redis_delete = mocker.patch("redis.Redis.delete")
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    out, err = capfd.readouterr()
+    print(out)
+    assert not err
+    assert json.loads(out)["msg"] == "Key: foo not present"
+    assert not json.loads(out)["changed"]
+    redis_delete.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra_args, old_value, expected_msg",
+    [
+        ({"non_existing": True}, b"bar", "Could not set key: foo. Key already present."),
+        ({"existing": True}, None, "Could not set key: foo. Key not present."),
+    ],
+)
+def test_redis_set_key_check_mode_nx_xx_fail(capfd, mocker, extra_args, old_value, expected_msg):
+    with set_module_args(
+        {
+            "login_host": "localhost",
+            "login_password": "secret",
+            "key": "foo",
+            "value": "baz",
+            "_ansible_check_mode": True,
+            **extra_args,
+        }
+    ):
+        redis_set = mocker.patch("redis.Redis.set")
+        mocker.patch("redis.Redis.get", return_value=old_value)
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    out, err = capfd.readouterr()
+    print(out)
+    assert not err
+    assert json.loads(out)["failed"]
+    assert json.loads(out)["msg"] == expected_msg
+    assert not json.loads(out)["changed"]
+    redis_set.assert_not_called()
+
+
+@pytest.mark.parametrize("db_args, expected_db", [({}, 0), ({"db": 1}, 1)])
+def test_redis_data_db(capfd, mocker, db_args, expected_db):
+    with set_module_args({"login_host": "localhost", "key": "foo", "value": "baz", **db_args}):
+        redis_init = mocker.spy(redis.Redis, "__init__")
+        mocker.patch("redis.Redis.get", return_value=b"bar")
+        mocker.patch("redis.Redis.set", return_value=True)
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    out, err = capfd.readouterr()
+    assert not err
+    assert json.loads(out)["value"] == "baz"
+    assert redis_init.call_args.kwargs["db"] == expected_db
+
+
+@pytest.mark.skipif(not HAS_REDIS_USERNAME_OPTION, reason="Redis version < 3.4.0")
+@pytest.mark.parametrize(
+    "keep_ttl, expect_changed",
+    [
+        (None, False),
+        (True, False),
+        (False, True),
+    ],
+)
+def test_redis_data_same_value_keep_ttl(capfd, mocker, keep_ttl, expect_changed):
+    args = {
+        "login_host": "localhost",
+        "login_user": "root",
+        "login_password": "secret",
+        "key": "foo",
+        "value": "bar",
+        "_ansible_check_mode": False,
+    }
+    if keep_ttl is not None:
+        args["keep_ttl"] = keep_ttl
+    with set_module_args(args):
+        mocker.patch("redis.Redis.get", return_value=b"bar")
+        mock_set = mocker.patch("redis.Redis.set", return_value=True)
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    out, err = capfd.readouterr()
+    assert not err
+    result = json.loads(out)
+    assert result["changed"] is expect_changed
+    assert result["old_value"] == "bar"
+    if expect_changed:
+        mock_set.assert_called_once()
+        assert mock_set.call_args.kwargs["keepttl"] is False
+    else:
+        mock_set.assert_not_called()
+
+
+@pytest.mark.skipif(not HAS_REDIS_USERNAME_OPTION, reason="Redis version < 3.4.0")
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        (b"bar", "bar"),
+        (b"\xff\xfe", "\udcff\udcfe"),
+    ],
+)
+def test_redis_data_old_value_is_text(mocker, stored, expected):
+    with set_module_args(
+        {
+            "login_host": "localhost",
+            "login_user": "root",
+            "login_password": "secret",
+            "key": "foo",
+            "value": "baz",
+            "_ansible_check_mode": False,
+        }
+    ):
+        mocker.patch("redis.Redis.get", return_value=stored)
+        mocker.patch("redis.Redis.set", return_value=True)
+        exit_json = mocker.patch.object(redis_data.AnsibleModule, "exit_json", side_effect=SystemExit)
+        with pytest.raises(SystemExit):
+            redis_data.main()
+    old_value = exit_json.call_args.kwargs["old_value"]
+    assert isinstance(old_value, str)
+    assert old_value == expected

@@ -137,6 +137,31 @@ TESTCASE_GENERIC = [
     },
 ]
 
+TESTCASE_GENERIC_TOKEN6 = [
+    {
+        "type": "generic",
+        "conn_name": "non_existent_nw_device",
+        "ifname": "generic_non_existant",
+        "state": "present",
+        "method6": "auto",
+        "addr_gen_mode6": "eui64",
+        "token6": "::AbCd",
+        "_ansible_check_mode": False,
+    },
+]
+
+TESTCASE_GENERIC_TOKEN6_NO_ADDR_GEN_MODE = [
+    {
+        "type": "generic",
+        "conn_name": "non_existent_nw_device",
+        "ifname": "generic_non_existant",
+        "state": "present",
+        "method6": "auto",
+        "token6": "::AbCd",
+        "_ansible_check_mode": False,
+    },
+]
+
 TESTCASE_GENERIC_SHOW_OUTPUT = """\
 connection.id:                          non_existent_nw_device
 connection.interface-name:              generic_non_existant
@@ -621,6 +646,23 @@ ipv6.ignore-auto-routes:                no
 bond.options:                           mode=active-backup,primary=non_existent_primary,xmit_hash_policy=layer3+4
 """
 
+TESTCASE_BOND_NO_MTU_SHOW_OUTPUT = """\
+connection.id:                          non_existent_nw_device
+connection.interface-name:              bond_non_existant
+connection.autoconnect:                 yes
+ipv4.method:                            manual
+ipv4.addresses:                         10.10.10.10/24
+ipv4.gateway:                           10.10.10.1
+ipv4.ignore-auto-dns:                   no
+ipv4.ignore-auto-routes:                no
+ipv4.never-default:                     no
+ipv4.may-fail:                          yes
+ipv6.method:                            auto
+ipv6.ignore-auto-dns:                   no
+ipv6.ignore-auto-routes:                no
+bond.options:                           mode=active-backup,primary=non_existent_primary,xmit_hash_policy=layer3+4
+"""
+
 TESTCASE_BOND_MODE_UNSET_PRESERVE = [
     {
         "type": "bond",
@@ -806,6 +848,39 @@ bridge.max-age:                         100
 bridge.ageing-time:                     300
 bridge.hello-time:                      2
 bridge.priority:                        128
+bridge.forward-delay:                   15
+"""
+
+TESTCASE_BRIDGE_NO_STP = [
+    {
+        "type": "bridge",
+        "conn_name": "non_existent_nw_device",
+        "ifname": "br0_non_existant",
+        "method4": "disabled",
+        "method6": "ignore",
+        "stp": False,
+        "state": "present",
+        "_ansible_check_mode": False,
+    }
+]
+
+TESTCASE_BRIDGE_NO_STP_SHOW_OUTPUT = """\
+connection.id:                          non_existent_nw_device
+connection.interface-name:              br0_non_existant
+connection.autoconnect:                 yes
+ipv4.method:                            disabled
+ipv4.ignore-auto-dns:                   no
+ipv4.ignore-auto-routes:                no
+ipv4.never-default:                     no
+ipv4.may-fail:                          yes
+ipv6.method:                            ignore
+ipv6.ignore-auto-dns:                   no
+ipv6.ignore-auto-routes:                no
+bridge.stp:                             no
+bridge.max-age:                         20
+bridge.ageing-time:                     300
+bridge.hello-time:                      2
+bridge.priority:                        32768
 bridge.forward-delay:                   15
 """
 
@@ -1152,6 +1227,22 @@ ipv6.method:                            auto
 ipv6.ignore-auto-dns:                   no
 ipv6.ignore-auto-routes:                no
 """
+
+TESTCASE_ETHERNET_DHCP_ANY_IFNAME = [
+    {
+        "type": "ethernet",
+        "conn_name": "non_existent_nw_device",
+        "ifname": "*",
+        "dhcp_client_id": "00:11:22:AA:BB:CC:DD",
+        "state": "present",
+        "_ansible_check_mode": False,
+    }
+]
+
+TESTCASE_ETHERNET_DHCP_ANY_IFNAME_SHOW_OUTPUT = TESTCASE_ETHERNET_DHCP_SHOW_OUTPUT.replace(
+    "connection.interface-name:              ethernet_non_existant",
+    "connection.interface-name:              --",
+)
 
 TESTCASE_ETHERNET_STATIC = [
     {
@@ -1879,7 +1970,7 @@ ipv4.may-fail:                          yes
 ipv6.method:                            auto
 ipv6.ignore-auto-dns:                   no
 ipv6.ignore-auto-routes:                no
-table:                                  10
+vrf.table:                              10
 802-3-ethernet.mtu:                     auto
 """
 
@@ -1910,6 +2001,18 @@ def mocker_set(
 @pytest.fixture
 def mocked_generic_connection_create(mocker):
     mocker_set(mocker)
+
+
+@pytest.fixture
+def mocked_generic_connection_create_fails(mocker):
+    mocker_set(
+        mocker,
+        execute_return=None,
+        execute_side_effect=(
+            (1, "", "Error: insufficient privileges.\n"),
+            (10, "", "Error: unknown connection 'non_existent_nw_device'.\n"),
+        ),
+    )
 
 
 @pytest.fixture
@@ -1958,6 +2061,11 @@ def mocked_bond_connection_unchanged(mocker):
 
 
 @pytest.fixture
+def mocked_bond_no_mtu_connection_unchanged(mocker):
+    mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_BOND_NO_MTU_SHOW_OUTPUT, ""))
+
+
+@pytest.fixture
 def mocked_bond_mode_unset_connection_unchanged(mocker):
     mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_BOND_MODE_UNSET_OUTPUT, ""))
 
@@ -1988,6 +2096,11 @@ def mocked_bond_arp_connection_modify(mocker):
 @pytest.fixture
 def mocked_bridge_connection_unchanged(mocker):
     mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_BRIDGE_SHOW_OUTPUT, ""))
+
+
+@pytest.fixture
+def mocked_bridge_no_stp_connection_unchanged(mocker):
+    mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_BRIDGE_NO_STP_SHOW_OUTPUT, ""))
 
 
 @pytest.fixture
@@ -2206,6 +2319,24 @@ def mocked_ethernet_connection_dhcp_to_static(mocker):
             (0, "", ""),
         ),
     )
+
+
+@pytest.fixture
+def mocked_ethernet_connection_dhcp_any_ifname_modify(mocker):
+    mocker_set(
+        mocker,
+        connection_exists=True,
+        execute_return=None,
+        execute_side_effect=(
+            (0, TESTCASE_ETHERNET_DHCP_SHOW_OUTPUT, ""),
+            (0, "", ""),
+        ),
+    )
+
+
+@pytest.fixture
+def mocked_ethernet_connection_dhcp_any_ifname_unchanged(mocker):
+    mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_ETHERNET_DHCP_ANY_IFNAME_SHOW_OUTPUT, ""))
 
 
 @pytest.fixture
@@ -2477,6 +2608,23 @@ def test_bond_connection_unchanged(mocked_bond_connection_unchanged, capfd):
     assert not results["changed"]
 
 
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_BOND, indirect=["patch_ansible_module"])
+def test_bond_connection_unchanged_without_mtu(mocked_bond_no_mtu_connection_unchanged, capfd):
+    """
+    Test : Bond connection unchanged when mtu is unset and nmcli does not report 802-3-ethernet.mtu
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert not results["changed"]
+
+    for call in nmcli.Nmcli.execute_command.call_args_list:
+        assert "modify" not in call.args[0]
+
+
 @pytest.mark.parametrize("patch_ansible_module", TESTCASE_BOND_MODE_UNSET_PRESERVE, indirect=["patch_ansible_module"])
 def test_bond_mode_omitted_preserves_existing_connection(mocked_bond_mode_unset_connection_unchanged):
     """
@@ -2730,6 +2878,69 @@ def test_generic_connection_unchanged(mocked_generic_connection_unchanged, capfd
     results = json.loads(out)
     assert not results.get("failed")
     assert not results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_GENERIC_TOKEN6, indirect=["patch_ansible_module"])
+def test_ipv6_token_create(mocked_generic_connection_create, capfd):
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    out, err = capfd.readouterr()
+    result = json.loads(out)
+    assert not result.get("failed")
+    assert result["changed"]
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+    command = nmcli.Nmcli.execute_command.call_args.args[0]
+    assert command[1:3] == ["con", "add"]
+    assert command[command.index("ipv6.token") + 1] == "::AbCd"
+    assert command[command.index("ipv6.addr-gen-mode") + 1] == "eui64"
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_GENERIC_TOKEN6, indirect=["patch_ansible_module"])
+@pytest.mark.parametrize(("current_token", "changed"), [("--", True), ("::1234", True), ("0:0:0:0:0:0:0:ABCD", False)])
+def test_ipv6_token_existing(mocked_generic_connection_diff_check, capfd, current_token, changed):
+    show_output = TESTCASE_GENERIC_SHOW_OUTPUT + f"ipv6.addr-gen-mode: eui64\nipv6.token: {current_token}\n"
+    nmcli.Nmcli.execute_command.return_value = (0, show_output, "")
+
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    out, err = capfd.readouterr()
+    result = json.loads(out)
+    assert not result.get("failed")
+    assert result["changed"] is changed
+
+    if changed:
+        assert nmcli.Nmcli.execute_command.call_count == 2
+        command = nmcli.Nmcli.execute_command.call_args.args[0]
+        assert command[1:3] == ["con", "modify"]
+        assert command[command.index("ipv6.token") + 1] == "::AbCd"
+    else:
+        assert nmcli.Nmcli.execute_command.call_count == 1
+        assert nmcli.Nmcli.execute_command.call_args.args[0][1:4] == ["--show-secrets", "con", "show"]
+
+
+@pytest.mark.parametrize(
+    "patch_ansible_module", TESTCASE_GENERIC_TOKEN6_NO_ADDR_GEN_MODE, indirect=["patch_ansible_module"]
+)
+def test_ipv6_token_preserves_address_generation_mode(mocked_generic_connection_diff_check, capfd):
+    show_output = TESTCASE_GENERIC_SHOW_OUTPUT + "ipv6.addr-gen-mode: stable-privacy\nipv6.token: ::1234\n"
+    nmcli.Nmcli.execute_command.return_value = (0, show_output, "")
+
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    out, err = capfd.readouterr()
+    result = json.loads(out)
+    assert not result.get("failed")
+    assert result["changed"]
+
+    assert nmcli.Nmcli.execute_command.call_count == 2
+    command = nmcli.Nmcli.execute_command.call_args.args[0]
+    assert command[1:3] == ["con", "modify"]
+    assert command[command.index("ipv6.token") + 1] == "::AbCd"
+    assert "ipv6.addr-gen-mode" not in command
 
 
 @pytest.mark.parametrize(
@@ -3076,6 +3287,40 @@ def test_mod_bridge(mocked_generic_connection_modify, capfd):
 def test_bridge_connection_unchanged(mocked_bridge_connection_unchanged, capfd):
     """
     Test : Bridge connection unchanged
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert not results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_BRIDGE_NO_STP, indirect=["patch_ansible_module"])
+def test_create_bridge_no_stp(mocked_generic_connection_create, capfd):
+    """
+    Test if Bridge without STP is created without setting priority
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+    args, kwargs = nmcli.Nmcli.execute_command.call_args_list[0]
+    args_text = [to_text(x) for x in args[0]]
+    assert "bridge.stp" in args_text
+    assert "bridge.priority" not in args_text
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_BRIDGE_NO_STP, indirect=["patch_ansible_module"])
+def test_bridge_no_stp_connection_unchanged(mocked_bridge_no_stp_connection_unchanged, capfd):
+    """
+    Test : Bridge connection without STP unchanged
     """
     with pytest.raises(SystemExit):
         nmcli.main()
@@ -3839,6 +4084,85 @@ def test_modify_ethernet_dhcp_to_static(mocked_ethernet_connection_dhcp_to_stati
     results = json.loads(out)
     assert not results.get("failed")
     assert results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_DHCP_ANY_IFNAME, indirect=["patch_ansible_module"])
+def test_create_ethernet_any_ifname(mocked_generic_connection_create, capfd):
+    """
+    Test : Create ethernet connection not bound to any interface name
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+    args, kwargs = nmcli.Nmcli.execute_command.call_args_list[0]
+    add_args = args[0]
+    assert add_args[1:3] == ["con", "add"]
+    assert "connection.interface-name" not in add_args
+    ifname_idx = add_args.index("ifname")
+    assert add_args[ifname_idx + 1] == "*"
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_DHCP_ANY_IFNAME, indirect=["patch_ansible_module"])
+def test_modify_ethernet_to_any_ifname(mocked_ethernet_connection_dhcp_any_ifname_modify, capfd):
+    """
+    Test : Modify ethernet connection bound to an interface name so that it is not bound to any
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 2
+    args, kwargs = nmcli.Nmcli.execute_command.call_args_list[1]
+    modify_args = args[0]
+    assert modify_args[1:4] == ["con", "modify", "non_existent_nw_device"]
+    assert "connection.interface-name" not in modify_args
+    ifname_idx = modify_args.index("ifname")
+    assert modify_args[ifname_idx + 1] == "*"
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_DHCP_ANY_IFNAME, indirect=["patch_ansible_module"])
+def test_ethernet_any_ifname_unchanged(mocked_ethernet_connection_dhcp_any_ifname_unchanged, capfd):
+    """
+    Test : Ethernet connection not bound to any interface name is unchanged
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert not results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_STATIC, indirect=["patch_ansible_module"])
+def test_create_ethernet_static_add_fails(mocked_generic_connection_create_fails, capfd):
+    """
+    Test : Error from adding the connection is reported, and the connection is not brought up
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+    args, kwargs = nmcli.Nmcli.execute_command.call_args_list[0]
+    assert args[0][1:3] == ["con", "add"]
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert results["failed"]
+    assert results["rc"] == 1
+    assert "insufficient privileges" in results["msg"]
 
 
 @pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_STATIC, indirect=["patch_ansible_module"])
@@ -5821,7 +6145,7 @@ def test_create_vrf_con(mocked_generic_connection_create, capfd):
     assert args[0][6] == "non_existent_nw_device"
 
     args_text = [to_text(x) for x in args[0]]
-    for param in ["ipv4.addresses", "10.10.10.10/24", "ipv4.gateway", "10.10.10.1", "table", "10"]:
+    for param in ["ipv4.addresses", "10.10.10.10/24", "ipv4.gateway", "10.10.10.1", "vrf.table", "10"]:
         assert param in args_text
 
     out, err = capfd.readouterr()
@@ -5849,7 +6173,7 @@ def test_mod_vrf_conn(mocked_generic_connection_modify, capfd):
     assert args[0][3] == "non_existent_nw_device"
 
     args_text = [to_text(x) for x in args[0]]
-    for param in ["ipv4.addresses", "10.10.10.10/24", "ipv4.gateway", "10.10.10.1", "table", "10"]:
+    for param in ["ipv4.addresses", "10.10.10.10/24", "ipv4.gateway", "10.10.10.1", "vrf.table", "10"]:
         assert param in args_text
 
     out, err = capfd.readouterr()
@@ -6044,6 +6368,130 @@ def test_ethernet_connection_route_table_reset(mocked_ethernet_connection_route_
     modify_args_text = [to_text(x) for x in modify_args[0]]
     idx = modify_args_text.index("ipv4.route-table")
     assert modify_args_text[idx + 1] == "0"
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert results["changed"]
+
+
+TESTCASE_ETHERNET_ROUTES_SRC = [
+    {
+        "type": "ethernet",
+        "conn_name": "non_existent_nw_device",
+        "ifname": "ethernet_non_existant",
+        "ip4": "10.10.10.10/24",
+        "routes4_extended": [{"ip": "192.168.200.0/24", "next_hop": "10.10.10.1", "src": "10.10.10.10"}],
+        "ip6": "2001:db8::10/64",
+        "routes6_extended": [{"ip": "2001:db8:5::/64", "next_hop": "2001:db8::1", "src": "2001:db8::10"}],
+        "state": "present",
+        "_ansible_check_mode": False,
+    }
+]
+
+TESTCASE_ETHERNET_ROUTES_SRC_SHOW_OUTPUT = """\
+connection.id:                          non_existent_nw_device
+connection.interface-name:              ethernet_non_existant
+connection.autoconnect:                 yes
+802-3-ethernet.mtu:                     auto
+ipv4.method:                            manual
+ipv4.addresses:                         10.10.10.10/24
+ipv4.routes:                            { ip = 192.168.200.0/24, nh = 10.10.10.1 src=10.10.10.10 }
+ipv4.ignore-auto-dns:                   no
+ipv4.ignore-auto-routes:                no
+ipv4.never-default:                     no
+ipv4.may-fail:                          yes
+ipv6.method:                            manual
+ipv6.addresses:                         2001:db8::10/64
+ipv6.routes:                            { ip = 2001:db8:5::/64, nh = 2001:db8::1 src=2001:db8::10 }
+ipv6.ignore-auto-dns:                   no
+ipv6.ignore-auto-routes:                no
+"""
+
+TESTCASE_ETHERNET_ROUTES_NO_SRC_SHOW_OUTPUT = TESTCASE_ETHERNET_ROUTES_SRC_SHOW_OUTPUT.replace(
+    " src=10.10.10.10", ""
+).replace(" src=2001:db8::10", "")
+
+
+@pytest.fixture
+def mocked_ethernet_connection_routes_src_unchanged(mocker):
+    mocker_set(mocker, connection_exists=True, execute_return=(0, TESTCASE_ETHERNET_ROUTES_SRC_SHOW_OUTPUT, ""))
+
+
+@pytest.fixture
+def mocked_ethernet_connection_routes_no_src(mocker):
+    mocker_set(
+        mocker,
+        connection_exists=True,
+        execute_return=None,
+        execute_side_effect=(
+            (0, TESTCASE_ETHERNET_ROUTES_NO_SRC_SHOW_OUTPUT, ""),
+            (0, "", ""),
+        ),
+    )
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_ROUTES_SRC, indirect=["patch_ansible_module"])
+def test_ethernet_connection_routes_src_create(mocked_generic_connection_create, capfd):
+    """
+    Test : Create ethernet connection with IPv4 and IPv6 routes that set a source address
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+    arg_list = nmcli.Nmcli.execute_command.call_args_list
+    add_args, add_kw = arg_list[0]
+
+    assert add_args[0][2] == "add"
+
+    add_args_text = [to_text(x) for x in add_args[0]]
+    idx = add_args_text.index("ipv4.routes")
+    assert add_args_text[idx + 1] == "192.168.200.0/24 10.10.10.1 src=10.10.10.10"
+    idx = add_args_text.index("ipv6.routes")
+    assert add_args_text[idx + 1] == "2001:db8:5::/64 2001:db8::1 src=2001:db8::10"
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_ROUTES_SRC, indirect=["patch_ansible_module"])
+def test_ethernet_connection_routes_src_unchanged(mocked_ethernet_connection_routes_src_unchanged, capfd):
+    """
+    Test : Ethernet connection with IPv4 and IPv6 routes that set a source address unchanged
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    assert nmcli.Nmcli.execute_command.call_count == 1
+
+    out, err = capfd.readouterr()
+    results = json.loads(out)
+    assert not results.get("failed")
+    assert not results["changed"]
+
+
+@pytest.mark.parametrize("patch_ansible_module", TESTCASE_ETHERNET_ROUTES_SRC, indirect=["patch_ansible_module"])
+def test_ethernet_connection_routes_src_modify(mocked_ethernet_connection_routes_no_src, capfd):
+    """
+    Test : Add a source address to the IPv4 and IPv6 routes of an existing ethernet connection
+    """
+    with pytest.raises(SystemExit):
+        nmcli.main()
+
+    arg_list = nmcli.Nmcli.execute_command.call_args_list
+    modify_args, modify_kw = arg_list[1]
+
+    assert modify_args[0][2] == "modify"
+    assert modify_args[0][3] == "non_existent_nw_device"
+
+    modify_args_text = [to_text(x) for x in modify_args[0]]
+    idx = modify_args_text.index("ipv4.routes")
+    assert modify_args_text[idx + 1] == "192.168.200.0/24 10.10.10.1 src=10.10.10.10"
+    idx = modify_args_text.index("ipv6.routes")
+    assert modify_args_text[idx + 1] == "2001:db8:5::/64 2001:db8::1 src=2001:db8::10"
 
     out, err = capfd.readouterr()
     results = json.loads(out)

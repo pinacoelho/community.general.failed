@@ -52,6 +52,9 @@ options:
       - In the case of V(SRV) record type, this is a service record.
       - In the case of V(MX) record type, this is a mail exchanger record.
       - In the case of V(SSHFP) record type, this is an SSH fingerprint record.
+      - For the V(CNAME), V(DNAME), V(MX), V(NS), V(PTR), and V(SRV) record types, a host name that does not end with a dot
+        is relative to O(zone_name), for example V(mail) in the zone V(example.com) means V(mail.example.com.).
+        A fully qualified domain name must end with a dot, otherwise O(zone_name) is appended to it.
     type: str
   record_values:
     description:
@@ -67,6 +70,9 @@ options:
       - In the case of V(SRV) record type, this is a service record.
       - In the case of V(MX) record type, this is a mail exchanger record.
       - In the case of V(SSHFP) record type, this is an SSH fingerprint record.
+      - For the V(CNAME), V(DNAME), V(MX), V(NS), V(PTR), and V(SRV) record types, a host name that does not end with a dot
+        is relative to O(zone_name), for example V(mail) in the zone V(example.com) means V(mail.example.com.).
+        A fully qualified domain name must end with a dot, otherwise O(zone_name) is appended to it.
     type: list
     elements: str
   record_ttl:
@@ -88,6 +94,17 @@ options:
     type: bool
     default: true
     version_added: 12.6.0
+  fqdn_values:
+    description:
+      - When V(true), a trailing dot is appended to each value in O(record_value) or O(record_values) that does not end with one,
+        so that host names are treated as fully qualified domain names instead of names relative to O(zone_name).
+      - For the V(MX) and V(SRV) record types, the host name is the last part of the value, so the dot is appended to it.
+      - The values are changed before being compared to the existing records. Existing values without the trailing dot
+        do not match the requested values, so they are replaced when O(exclusive=true), and kept when O(exclusive=false).
+      - Only applies to the V(CNAME), V(DNAME), V(MX), V(NS), V(PTR), and V(SRV) record types, it has no effect on the other ones.
+    type: bool
+    default: false
+    version_added: 14.1.0
   state:
     description: State to ensure.
     default: present
@@ -147,9 +164,9 @@ EXAMPLES = r"""
     ipa_pass: Passw0rd!
     state: present
     zone_name: example.com
-    record_name: _kerberos._udp.example.com
+    record_name: _kerberos._udp
     record_type: 'SRV'
-    record_value: '10 50 88 ipa.example.com'
+    record_value: '10 50 88 ipa.example.com.'
 
 - name: Ensure an MX records are present
   community.general.ipa_dnsrecord:
@@ -160,8 +177,8 @@ EXAMPLES = r"""
     record_name: '@'
     record_type: 'MX'
     record_values:
-      - '1 mailserver-01.example.com'
-      - '2 mailserver-02.example.com'
+      - '1 mailserver-01.example.com.'
+      - '2 mailserver-02.example.com.'
 
 - name: Ensure an SRV record is added without replacing existing ones
   community.general.ipa_dnsrecord:
@@ -173,6 +190,16 @@ EXAMPLES = r"""
     record_type: 'SRV'
     record_value: '0 10 2380 etcd-0.cloud.example.com.'
     exclusive: false
+
+- name: Ensure a CNAME record pointing to a fully qualified domain name is present
+  community.general.ipa_dnsrecord:
+    ipa_host: spider.example.com
+    ipa_pass: Passw0rd!
+    zone_name: example.com
+    record_name: www
+    record_type: 'CNAME'
+    record_value: 'web01.example.org'
+    fqdn_values: true
 
 - name: Ensure that dns record is removed
   community.general.ipa_dnsrecord:
@@ -190,7 +217,7 @@ EXAMPLES = r"""
     name: subdomain
     zone_name: example.com
     record_type: 'NS'
-    record_value: 'ns1.subdomain.exmaple.com'
+    record_value: 'ns1.subdomain.example.com.'
     ipa_host: ipa.example.com
     ipa_user: admin
     ipa_pass: ChangeMe!
@@ -284,6 +311,8 @@ class DNSRecordIPAClient(IPAClient):
         return self._post_json(method="dnsrecord_del", name=zone_name, item=item)
 
 
+FQDN_RECORD_TYPES = ("CNAME", "DNAME", "MX", "NS", "PTR", "SRV")
+
 RECORD_TYPE_KEY = {
     "A": "arecord",
     "AAAA": "aaaarecord",
@@ -347,6 +376,8 @@ def ensure(module, client):
     record_values = module.params["record_values"]
     if module.params["record_value"] is not None:
         record_values = [module.params["record_value"]]
+    if module.params["fqdn_values"] and module.params["record_type"] in FQDN_RECORD_TYPES:
+        record_values = [v if v.endswith(".") else f"{v}." for v in record_values]
 
     module_dnsrecord = dict(
         record_type=module.params["record_type"],
@@ -411,6 +442,7 @@ def main():
         state=dict(type="str", default="present", choices=["present", "absent"]),
         record_ttl=dict(type="int"),
         exclusive=dict(type="bool", default=True),
+        fqdn_values=dict(type="bool", default=False),
     )
 
     module = AnsibleModule(

@@ -57,27 +57,6 @@ def ansible_output(session: nox.Session) -> None:
     session.run("antsibull-docs", "ansible-output", *args, *session.posargs)
 
 
-# Integration tests for targets that do not have the regular `azp/...` targets because they are too slow or
-# resource-hungry for regular CI, but that can still run without credentials or special hardware.
-# These targets are tagged with the `heavy` alias. This session is not registered for CI.
-antsibull_nox.add_ansible_test_session(
-    name="ansible-test-integration-heavy",
-    description="Run integration tests for the non-CI targets tagged as heavy",
-    ansible_test_params=[
-        "integration",
-        "-v",
-        "--docker",
-        "ubuntu",
-        "--display-traceback",
-        "error",
-        "heavy/",
-    ],
-    extra_deps_files=["tests/integration/requirements.yml"],
-    ansible_core_version="devel",
-    default=False,
-)
-
-
 @nox.session(name="update-azp-config", python=False)
 def update_azp_config(session: nox.Session) -> None:
     command = [
@@ -85,6 +64,8 @@ def update_azp_config(session: nox.Session) -> None:
         "update-azp-config",
         "--min-ansible-core",
         "2.20",
+        "--exclude-tags",
+        "heavy",
         "--extra-session",
         '{"group": "Sanity", "title": "Extra sanity tests", "session": "extra-sanity-tests"}',
     ]
@@ -94,6 +75,12 @@ def update_azp_config(session: nox.Session) -> None:
     result = run_antsibull_nox(command)
     if result != 0:
         session.error(f"Execution failed with status code {result}")
+
+
+@nox.session(name="update-versions-baseline", python=False)
+def update_versions_baseline(session: nox.Session) -> None:
+    args = ["--check"] if IN_CI else []
+    session.run(sys.executable, "tests/utils/update_versions_baseline.py", *args)
 
 
 # Allow to run the noxfile with `python noxfile.py`, `pipx run noxfile.py`, or similar.

@@ -67,7 +67,7 @@ repodatalist:
     url:
       description: The URL of the repository on the internet.
       type: str
-      sample: "http://repo:50000/repo/SUSE/Products/SLE-Product-SLES/15-SP2/x86_64/product"
+      sample: "http://repo:50000/repo/SUSE/Products/SLE-Product-SLES/15-SP7/x86_64/product"
 """
 
 
@@ -117,7 +117,7 @@ def main():
     module = AnsibleModule(argument_spec=dict(), supports_check_mode=True)
     module.run_command_environ_update = {"LANGUAGE": "C", "LC_ALL": "C"}
 
-    deps.validate(parseXML)
+    deps.validate(module)
 
     repodatalist = _parse_repos(module)
     module.exit_json(changed=False, repodatalist=repodatalist)
