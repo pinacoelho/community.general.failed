@@ -20,7 +20,7 @@ __metaclass__ = type
 
 DOCUMENTATION = r'''
 ---
-module: stanza_file
+module: stanza_file_2
 short_description: Tweak settings in stanza files
 extends_documentation_fragment: files
 description:
