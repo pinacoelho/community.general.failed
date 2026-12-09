@@ -235,7 +235,7 @@ def do_stanza(module, filename, stanza=None, attr=None, values=None,
     fake_stanza_name = u"ad01e11446efb704fcdbdb21f2c43757423d91c5"
 
     # Insert it at the beginning
-    stanza_lines.insert(0, u'[%s]' % fake_section_name)
+    stanza_lines.insert(0, u'[%s]' % fake_stanza_name)
 
     # At bottom:
     stanza_lines.append(u'[')
