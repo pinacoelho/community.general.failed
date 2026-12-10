@@ -6,17 +6,6 @@
 # Copyright: (c) 2017, Ansible Project
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 
-from __future__ import absolute_import, division, print_function
-from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_bytes, to_text
-import io
-import os
-import re
-import tempfile
-import traceback
-
-__metaclass__ = type
-
 DOCUMENTATION = r'''
 ---
 module: stanza_file_2
@@ -158,6 +147,16 @@ EXAMPLES = r'''
     state: present
 '''
 
+from __future__ import absolute_import, division, print_function
+from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.common.text.converters import to_bytes, to_text
+import io
+import os
+import re
+import tempfile
+import traceback
+
+__metaclass__ = type
 
 stanza_pattern = '^[A-Za-z0-9_]+:'
 
@@ -492,7 +491,7 @@ def main():
         argument_spec=dict(
             path=dict(type='path', required=True, aliases=['dest']),
             stanza=dict(type='str', required=True, aliases=['section']),
-            key=dict(type='str', aliases=['option','attribute']),
+            key=dict(type='str', aliases=['option','attribute'], no_log=False),
             value=dict(type='str'),
             values=dict(type='list', elements='str'),
             backup=dict(type='bool', default=False),
