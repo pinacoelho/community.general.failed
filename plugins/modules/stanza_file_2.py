@@ -7,16 +7,15 @@
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 
 from __future__ import absolute_import, division, print_function
-from ansible.module_utils.common.text.converters import to_bytes, to_text
 from ansible.module_utils.basic import AnsibleModule
-import traceback
-import tempfile
-import re
-import os
+from ansible.module_utils.common.text.converters import to_bytes, to_text
 import io
-import inspect
-__metaclass__ = type
+import os
+import re
+import tempfile
+import traceback
 
+__metaclass__ = type
 
 DOCUMENTATION = r'''
 ---
@@ -35,30 +34,33 @@ options:
       - Path to the stanza-style file; this file is created if required.
     type: path
     required: true
+    aliases: [ dest ]
   stanza:
     description:
       - Stanza name in stanza file. This is added if C(state=present) automatically when
         a single value is being set.
-      - If left empty or set to C(null), the I(option) will be placed before the first I(stanza).
+      - If left empty or set to C(null), the I(key) will be placed before the first I(stanza).
       - Using C(null) is also required if the config format does not support stanzas.
     type: str
     required: true
-  option:
+    aliases: [ section ]
+  key:
     description:
-      - If set (required for changing a I(value)), this is the name of the option.
+      - If set (required for changing a I(value)), this is the name of the key.
       - May be omitted if adding/removing a whole I(stanza).
     type: str
+    aliases: [ option attribute ]
   value:
     description:
-      - The string value to be associated with an I(option).
-      - May be omitted when removing an I(option).
+      - The string value to be associated with a I(key).
+      - May be omitted when removing a I(key).
       - Mutually exclusive with I(values).
       - I(value=v) is equivalent to I(values=[v]).
     type: str
   values:
     description:
-      - The string value to be associated with an I(option).
-      - May be omitted when removing an I(option).
+      - The string value to be associated with a I(key).
+      - May be omitted when removing a I(key).
       - Mutually exclusive with I(value).
       - I(value=v) is equivalent to I(values=[v]).
     type: list
@@ -72,19 +74,19 @@ options:
     default: no
   state:
     description:
-      - If set to C(absent) and I(exclusive) set to C(yes) all matching I(option) lines are removed.
-      - If set to C(absent) and I(exclusive) set to C(no) the specified C(option=value) lines are removed,
-        but the other I(option)s with the same name are not touched.
-      - If set to C(present) and I(exclusive) set to C(no) the specified C(option=values) lines are added,
-        but the other I(option)s with the same name are not touched.
-      - If set to C(present) and I(exclusive) set to C(yes) all given C(option=values) lines will be
-        added and the other I(option)s with the same name are removed.
+      - If set to C(absent) and I(exclusive) set to C(yes) all matching I(key) lines are removed.
+      - If set to C(absent) and I(exclusive) set to C(no) the specified C(key=value) lines are removed,
+        but the other I(key)s with the same name are not touched.
+      - If set to C(present) and I(exclusive) set to C(no) the specified C(key=values) lines are added,
+        but the other I(key)s with the same name are not touched.
+      - If set to C(present) and I(exclusive) set to C(yes) all given C(key=values) lines will be
+        added and the other I(key)s with the same name are removed.
     type: str
     choices: [ absent, present ]
     default: present
   exclusive:
     description:
-      - If set to C(yes) (default), all matching I(option) lines are removed when I(state=absent),
+      - If set to C(yes) (default), all matching I(key) lines are removed when I(state=absent),
         or replaced when I(state=present).
       - If set to C(no), only the specified I(value(s)) are added when I(state=present),
         or removed when I(state=absent), and existing ones are not modified.
@@ -104,11 +106,11 @@ options:
     default: yes
   allow_no_value:
     description:
-      - Allow option without value and without '=' symbol.
+      - Allow key without value and without '=' symbol.
     type: bool
     default: no
 notes:
-   - While it is possible to add an I(option) without specifying a I(value), this makes no sense.
+   - While it is possible to add a I(key) without specifying a I(value), this makes no sense.
    - As of Ansible 2.3, the I(dest) option has been changed to I(path) as default, but I(dest) still works as well.
    - As of community.general 3.2.0, UTF-8 BOM markers are discarded when reading files.
 author:
@@ -117,39 +119,38 @@ author:
 '''
 
 EXAMPLES = r'''
-
 - name: Ensure "fav=lemonade is in stanza "drinks:" in specified file
-  community.general.stanza_file:
+  community.general.stanza_file_2:
     path: /etc/conf
     stanza: drinks
-    option: fav
+    key: fav
     value: lemonade
     mode: '0600'
     backup: yes
 
 - name: Ensure "temperature=cold is in stanza "drinks:" in specified file
-  community.general.stanza_file:
+  community.general.stanza_file_2:
     path: /etc/anotherconf
     stanza: drinks
-    option: temperature
+    key: temperature
     value: cold
     backup: yes
 
 - name: Add "beverage=lemon juice" is in stanza "drinks:" in specified file
-  community.general.stanza_file:
+  community.general.stanza_file_2:
     path: /etc/conf
     stanza: drinks
-    option: beverage
+    key: beverage
     value: lemon juice
     mode: '0600'
     state: present
     exclusive: no
 
 - name: Ensure multiple values "beverage=coke" and "beverage=pepsi" are in stanza "drinks:" in specified file
-  community.general.stanza_file:
+  community.general.stanza_file_2:
     path: /etc/conf
     stanza: drinks
-    option: beverage
+    key: beverage
     values:
       - coke
       - pepsi
@@ -160,32 +161,27 @@ EXAMPLES = r'''
 
 stanza_pattern = '^[A-Za-z0-9_]+:'
 
-##############################################################################
+
+def match_key(key, line):
+    key = re.escape(key)
+    return re.match('[#;]?( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % key, line)
 
 
-def match_option(option, line):
-    option = re.escape(option)
-    return re.match('[#;]?( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % option, line)
+def match_active_key(key, line):
+    key = re.escape(key)
+    return re.match('( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % key, line)
 
 
-##############################################################################
-def match_active_option(option, line):
-    option = re.escape(option)
-    return re.match('( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % option, line)
-
-
-##############################################################################
 def update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg):
-    option_changed = stanza_lines[index] != newline
-    changed = changed or option_changed
-    if option_changed:
-        msg = 'option changed'
+    key_changed = stanza_lines[index] != newline
+    changed = changed or key_changed
+    if key_changed:
+        msg = 'key changed'
     stanza_lines[index] = newline
     changed_lines[index] = 1
     return (changed, msg)
 
 
-##############################################################################
 # deduplicate entries in values
 def dedup(values):
     values_unique = []
@@ -195,7 +191,6 @@ def dedup(values):
     return values_unique
 
 
-##############################################################################
 # Find the first, and after-last line of a stanza.  The 'None'-stanza is at the
 # head of the file, and ends at EOF, or the first named stanza.
 def find_stanza(stanza, lines):
@@ -232,7 +227,6 @@ def find_stanza(stanza, lines):
     return (found, start, len(lines))
 
 
-##############################################################################
 def get_file(module, filename, create):
 
     if not os.path.exists(filename):
@@ -250,7 +244,6 @@ def get_file(module, filename, create):
     return file_lines
 
 
-##############################################################################
 def clean_lines(changed, lines):
     # stanza file could be empty
     if not lines:
@@ -265,16 +258,14 @@ def clean_lines(changed, lines):
     return (changed, lines)
 
 
-##############################################################################
-def do_stanza(module, filename, stanza=None, option=None, values=None,
+def do_stanza(module, filename, stanza=None, key=None, values=None,
               state='present', exclusive=True, backup=False, no_extra_spaces=False,
               create=True, allow_no_value=False):
 
     if stanza is not None:
         stanza = to_text(stanza)
-
-    if option is not None:
-        option = to_text(option)
+    if key is not None:
+        key = to_text(key)
 
     # deduplicate entries in values
     values = dedup(values)
@@ -307,7 +298,7 @@ def do_stanza(module, filename, stanza=None, option=None, values=None,
     else:
         pad = u'  '
 
-    option_no_value_present = False
+    key_no_value_present = False
 
     non_blank_non_comment_pattern = re.compile(to_text(r'^[ \t]*([#;].*)?$'))
 
@@ -328,12 +319,12 @@ def do_stanza(module, filename, stanza=None, option=None, values=None,
     # Keep track of changed stanza_lines
     changed_lines = [0] * len(stanza_lines)
 
-    # handling multiple instances of option=value when state is 'present' with/without exclusive is a bit complex
+    # handling multiple instances of key=value when state is 'present' with/without exclusive is a bit complex
     #
-    # 1. edit all lines where we have a option=value pair with a matching value in values[]
-    # 2. edit all the remaing lines where we have a matching option
-    # 3. delete remaining lines where we have a matching option
-    # 4. insert missing option line(s) at the end of the stanza
+    # 1. edit all lines where we have a key=value pair with a matching value in values[]
+    # 2. edit all the remaing lines where we have a matching key
+    # 3. delete remaining lines where we have a matching key
+    # 4. insert missing key line(s) at the end of the stanza
 
     if state == 'present' and len(stanza_lines) == 0:
         if stanza is None:
@@ -342,96 +333,90 @@ def do_stanza(module, filename, stanza=None, option=None, values=None,
             stanza_lines.insert(0, u'%s:\n' % stanza)
         changed_lines.insert(0, 0)
 
-    if state == 'present' and option:
+    if state == 'present' and key:
         found = False
 
         for index, line in enumerate(stanza_lines):
-            match = match_option(option, line)
+            match = match_key(key, line)
             if match:
                 if values and match.group(6) in values:
                     matched_value = match.group(6)
                     if not matched_value and allow_no_value:
-                        # replace existing option with no value line(s)
-                        newline = pad + u'%s\n' % option
-                        option_no_value_present = True
+                        # replace existing key with no value line(s)
+                        newline = pad + u'%s\n' % key
+                        key_no_value_present = True
                     else:
-                        # replace existing option=value line(s)
+                        # replace existing key=value line(s)
                         newline = pad + \
-                            assignment_format % (option, matched_value)
-                    (changed, msg) = update_stanza_line(
-                        changed, stanza_lines, index, changed_lines, newline, msg)
+                            assignment_format % (key, matched_value)
+                    (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
                     values.remove(matched_value)
                 elif not values and allow_no_value:
-                    # replace existing option with no value line(s)
-                    newline = pad + u'%s\n' % option
-                    (changed, msg) = update_stanza_line(
-                        changed, stanza_lines, index, changed_lines, newline, msg)
-                    option_no_value_present = True
+                    # replace existing key with no value line(s)
+                    newline = pad + u'%s\n' % key
+                    (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
+                    key_no_value_present = True
                     break
 
     if state == 'present' and exclusive and not allow_no_value:
-        # override option with no value to option with value if not allow_no_value
+        # override key with no value to key with value if not allow_no_value
         if len(values) > 0:
             for index, line in enumerate(stanza_lines):
-                if not changed_lines[index] and match_active_option(option, stanza_lines[index]):
-                    newline = pad + assignment_format % (option, values.pop(0))
-                    (changed, msg) = update_stanza_line(
-                        changed, stanza_lines, index, changed_lines, newline, msg)
+                if not changed_lines[index] and match_active_key(key, stanza_lines[index]):
+                    newline = pad + assignment_format % (key, values.pop(0))
+                    (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
                     if len(values) == 0:
                         break
-        # remove all remaining option occurrences from the rest of the stanza
+        # remove all remaining key occurrences from the rest of the stanza
         for index in range(len(stanza_lines) - 1, 0, -1):
-            if not changed_lines[index] and match_active_option(option, stanza_lines[index]):
+            if not changed_lines[index] and match_active_key(key, stanza_lines[index]):
                 del stanza_lines[index]
                 del changed_lines[index]
                 changed = True
-                msg = 'option changed'
+                msg = 'key changed'
 
     if state == 'present':
-        # insert missing option line(s) at the end of the stanza
+        # insert missing key line(s) at the end of the stanza
         for index in range(len(stanza_lines), 0, -1):
             # search backwards for previous non-blank or non-comment line
             if not non_blank_non_comment_pattern.match(stanza_lines[index - 1]):
-                if option and values:
-                    # insert option line(s)
+                if key and values:
+                    # insert key line(s)
                     for element in values[::-1]:
                         # items are added backwards, so traverse the list backwards to not confuse the user
-                        # otherwise some of their options might appear in reverse order for whatever fancy reason ¯\_(ツ)_/¯
+                        # otherwise some of their keys might appear in reverse order for whatever fancy reason ¯\_(ツ)_/¯
                         if element is not None:
-                            # insert option=value line
-                            stanza_lines.insert(
-                                index, pad + assignment_format % (option, element))
-                            msg = 'option added'
+                            # insert key=value line
+                            stanza_lines.insert(index, pad + assignment_format % (key, element))
+                            msg = 'key added'
                             changed = True
                         elif element is None and allow_no_value:
-                            # insert option with no value line
-                            stanza_lines.insert(index, pad + u'%s\n' % option)
-                            msg = 'option added'
+                            # insert key with no value line
+                            stanza_lines.insert(index, pad + u'%s\n' % key)
+                            msg = 'key added'
                             changed = True
-                elif option and not values and allow_no_value and not option_no_value_present:
-                    # insert option with no value line(s)
-                    stanza_lines.insert(index, pad + u'%s\n' % option)
-                    msg = 'option added'
+                elif key and not values and allow_no_value and not key_no_value_present:
+                    # insert key with no value line(s)
+                    stanza_lines.insert(index, pad + u'%s\n' % key)
+                    msg = 'key added'
                     changed = True
                 break
 
     if state == 'absent':
-        if option:
+        if key:
             if exclusive:
-                # delete all option line(s) with given option and ignore value
-                new_stanza_lines = [line for line in stanza_lines if not (
-                    match_active_option(option, line))]
+                # delete all key line(s) with given key and ignore value
+                new_stanza_lines = [line for line in stanza_lines if not (match_active_key(key, line))]
                 if stanza_lines != new_stanza_lines:
                     changed = True
-                    msg = 'option changed'
+                    msg = 'key changed'
                     stanza_lines = new_stanza_lines
             elif not exclusive and len(values) > 0:
-                # delete specified option=value line(s)
-                new_stanza_lines = [i for i in stanza_lines if not (match_active_option(
-                    option, i) and match_active_option(option, i).group(6) in values)]
+                # delete specified key=value line(s)
+                new_stanza_lines = [i for i in stanza_lines if not (match_active_key(key, i) and match_active_key(key, i).group(6) in values)]
                 if stanza_lines != new_stanza_lines:
                     changed = True
-                    msg = 'option changed'
+                    msg = 'key changed'
                     stanza_lines = new_stanza_lines
         else:
             # drop the entire stanza
@@ -445,12 +430,12 @@ def do_stanza(module, filename, stanza=None, option=None, values=None,
         if len(stanza_lines) > 0 and stanza_lines[-1] != u'\n':
             file_lines.append(u'\n')
             file_lines.append(u'%s:\n' % stanza)
-            msg = 'stanza and option added'
-        if option and values:
+            msg = 'stanza and key added'
+        if key and values:
             for value in values:
-                file_lines.append(pad + assignment_format % (option, value))
-        elif option and not values and allow_no_value:
-            file_lines.append(pad + u'%s\n' % option)
+                file_lines.append(pad + assignment_format % (key, value))
+        elif key and not values and allow_no_value:
+            file_lines.append(pad + u'%s\n' % key)
         else:
             msg = 'only stanza added'
         changed = True
@@ -501,19 +486,17 @@ def do_stanza(module, filename, stanza=None, option=None, values=None,
     return (changed, backup_file, diff, msg)
 
 
-##############################################################################
 def main():
 
     module = AnsibleModule(
         argument_spec=dict(
-            path=dict(type='path', required=True),
-            stanza=dict(type='str', required=True),
-            option=dict(type='str'),
+            path=dict(type='path', required=True, aliases=['dest']),
+            stanza=dict(type='str', required=True, aliases=['section']),
+            key=dict(type='str', aliases=['option','attribute']),
             value=dict(type='str'),
             values=dict(type='list', elements='str'),
             backup=dict(type='bool', default=False),
-            state=dict(type='str', default='present',
-                       choices=['absent', 'present']),
+            state=dict(type='str', default='present', choices=['absent', 'present']),
             exclusive=dict(type='bool', default=True),
             no_extra_spaces=dict(type='bool', default=False),
             allow_no_value=dict(type='bool', default=False),
@@ -528,7 +511,7 @@ def main():
 
     path = module.params['path']
     stanza = module.params['stanza']
-    option = module.params['option']
+    key = module.params['key']
     value = module.params['value']
     values = module.params['values']
     state = module.params['state']
@@ -547,7 +530,7 @@ def main():
     elif values is None:
         values = []
 
-    (changed, backup_file, diff, msg) = do_stanza(module, path, stanza, option,
+    (changed, backup_file, diff, msg) = do_stanza(module, path, stanza, key,
                                                   values, state, exclusive, backup, no_extra_spaces, create, allow_no_value)
 
     if not module.check_mode and os.path.exists(path):
@@ -566,8 +549,6 @@ def main():
     # Mission complete
     module.exit_json(**results)
 
-
-##############################################################################
 
 if __name__ == '__main__':
     main()

@@ -7,8 +7,15 @@
 # GNU General Public License v3.0+ (see COPYING or https://www.gnu.org/licenses/gpl-3.0.txt)
 
 from __future__ import absolute_import, division, print_function
-__metaclass__ = type
+from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.common.text.converters import to_bytes, to_text
+import io
+import os
+import re
+import tempfile
+import traceback
 
+__metaclass__ = type
 
 DOCUMENTATION = r'''
 ---
@@ -20,13 +27,12 @@ description:
        to manage the file as a whole with, say, M(ansible.builtin.template) or M(ansible.builtin.assemble).
      - Adds missing stanzas if they don't exist.
      - Before Ansible 2.0, comments are discarded when the source file is read, and therefore will not show up in the destination file.
-     - Since Ansible 2.3, this module adds missing ending newlines to files to keep in line with the POSIX standard, even when
+     - This module adds missing ending newlines to files to keep in line with the POSIX standard, even when
        no other modifications need to be applied.
 options:
   path:
     description:
       - Path to the stanza-style file; this file is created if required.
-      - Before Ansible 2.3 this option was only usable as I(dest).
     type: path
     required: true
     aliases: [ dest ]
@@ -34,26 +40,28 @@ options:
     description:
       - Stanza name in stanza file. This is added if C(state=present) automatically when
         a single value is being set.
-      - If left empty or set to C(null), the I(attr) will be placed before the first I(stanza).
+      - If left empty or set to C(null), the I(key) will be placed before the first I(stanza).
       - Using C(null) is also required if the config format does not support stanzas.
     type: str
     required: true
-  attr:
+    aliases: [ section ]
+  key:
     description:
-      - If set (required for changing a I(value)), this is the name of the attr.
+      - If set (required for changing a I(value)), this is the name of the key.
       - May be omitted if adding/removing a whole I(stanza).
     type: str
+    aliases: [ option attribute ]
   value:
     description:
-      - The string value to be associated with an I(attr).
-      - May be omitted when removing an I(attr).
+      - The string value to be associated with a I(key).
+      - May be omitted when removing a I(key).
       - Mutually exclusive with I(values).
       - I(value=v) is equivalent to I(values=[v]).
     type: str
   values:
     description:
-      - The string value to be associated with an I(attr).
-      - May be omitted when removing an I(attr).
+      - The string value to be associated with a I(key).
+      - May be omitted when removing a I(key).
       - Mutually exclusive with I(value).
       - I(value=v) is equivalent to I(values=[v]).
     type: list
@@ -67,19 +75,19 @@ options:
     default: no
   state:
     description:
-      - If set to C(absent) and I(exclusive) set to C(yes) all matching I(attr) lines are removed.
-      - If set to C(absent) and I(exclusive) set to C(no) the specified C(attr=value) lines are removed,
-        but the other I(attr)s with the same name are not touched.
-      - If set to C(present) and I(exclusive) set to C(no) the specified C(attr=values) lines are added,
-        but the other I(attr)s with the same name are not touched.
-      - If set to C(present) and I(exclusive) set to C(yes) all given C(attr=values) lines will be
-        added and the other I(attr)s with the same name are removed.
+      - If set to C(absent) and I(exclusive) set to C(yes) all matching I(key) lines are removed.
+      - If set to C(absent) and I(exclusive) set to C(no) the specified C(key=value) lines are removed,
+        but the other I(key)s with the same name are not touched.
+      - If set to C(present) and I(exclusive) set to C(no) the specified C(key=values) lines are added,
+        but the other I(key)s with the same name are not touched.
+      - If set to C(present) and I(exclusive) set to C(yes) all given C(key=values) lines will be
+        added and the other I(key)s with the same name are removed.
     type: str
     choices: [ absent, present ]
     default: present
   exclusive:
     description:
-      - If set to C(yes) (default), all matching I(attr) lines are removed when I(state=absent),
+      - If set to C(yes) (default), all matching I(key) lines are removed when I(state=absent),
         or replaced when I(state=present).
       - If set to C(no), only the specified I(value(s)) are added when I(state=present),
         or removed when I(state=absent), and existing ones are not modified.
@@ -99,12 +107,12 @@ options:
     default: yes
   allow_no_value:
     description:
-      - Allow attr without value and without '=' symbol.
+      - Allow key without value and without '=' symbol.
     type: bool
     default: no
 notes:
-   - While it is possible to add an I(attr) without specifying a I(value), this makes no sense.
-   - As of Ansible 2.3, the I(dest) attr has been changed to I(path) as default, but I(dest) still works as well.
+   - While it is possible to add a I(key) without specifying a I(value), this makes no sense.
+   - As of Ansible 2.3, the I(dest) option has been changed to I(path) as default, but I(dest) still works as well.
    - As of community.general 3.2.0, UTF-8 BOM markers are discarded when reading files.
 author:
     - Jan-Piet Mens (@jpmens)
@@ -112,12 +120,11 @@ author:
 '''
 
 EXAMPLES = r'''
-# Before Ansible 2.3, option 'dest' was used instead of 'path'
 - name: Ensure "fav=lemonade is in stanza "drinks:" in specified file
   community.general.stanza_file:
     path: /etc/conf
     stanza: drinks
-    attr: fav
+    key: fav
     value: lemonade
     mode: '0600'
     backup: yes
@@ -126,7 +133,7 @@ EXAMPLES = r'''
   community.general.stanza_file:
     path: /etc/anotherconf
     stanza: drinks
-    attr: temperature
+    key: temperature
     value: cold
     backup: yes
 
@@ -134,7 +141,7 @@ EXAMPLES = r'''
   community.general.stanza_file:
     path: /etc/conf
     stanza: drinks
-    attr: beverage
+    key: beverage
     value: lemon juice
     mode: '0600'
     state: present
@@ -144,7 +151,7 @@ EXAMPLES = r'''
   community.general.stanza_file:
     path: /etc/conf
     stanza: drinks
-    attr: beverage
+    key: beverage
     values:
       - coke
       - pepsi
@@ -152,44 +159,35 @@ EXAMPLES = r'''
     state: present
 '''
 
-import io
-import os
-import re
-import tempfile
-import traceback
 
-from ansible.module_utils.basic import AnsibleModule
-from ansible.module_utils.common.text.converters import to_bytes, to_text
+def match_key(key, line):
+    key = re.escape(key)
+    return re.match('[#;]?( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % key, line)
 
 
-def match_attr(attr, line):
-    attr = re.escape(attr)
-    return re.match('[#;]?( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % attr, line)
-
-
-def match_active_attr(attr, line):
-    attr = re.escape(attr)
-    return re.match('( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % attr, line)
+def match_active_key(key, line):
+    key = re.escape(key)
+    return re.match('( |\t)*(%s)( |\t)*(=|$)( |\t)*(.*)' % key, line)
 
 
 def update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg):
-    attr_changed = stanza_lines[index] != newline
-    changed = changed or attr_changed
-    if attr_changed:
-        msg = 'attr changed'
+    key_changed = stanza_lines[index] != newline
+    changed = changed or key_changed
+    if key_changed:
+        msg = 'key changed'
     stanza_lines[index] = newline
     changed_lines[index] = 1
     return (changed, msg)
 
 
-def do_stanza(module, filename, stanza=None, attr=None, values=None,
+def do_stanza(module, filename, stanza=None, key=None, values=None,
               state='present', exclusive=True, backup=False, no_extra_spaces=False,
               create=True, allow_no_value=False):
 
     if stanza is not None:
         stanza = to_text(stanza)
-    if attr is not None:
-        attr = to_text(attr)
+    if key is not None:
+        key = to_text(key)
 
     # deduplicate entries in values
     values_unique = []
@@ -252,7 +250,7 @@ def do_stanza(module, filename, stanza=None, attr=None, values=None,
     else:
         assignment_format = u'%s = %s\n'
 
-    attr_no_value_present = False
+    key_no_value_present = False
 
     non_blank_non_comment_pattern = re.compile(to_text(r'^[ \t]*([#;].*)?$'))
 
@@ -276,94 +274,94 @@ def do_stanza(module, filename, stanza=None, attr=None, values=None,
     # Keep track of changed stanza_lines
     changed_lines = [0] * len(stanza_lines)
 
-    # handling multiple instances of attr=value when state is 'present' with/without exclusive is a bit complex
+    # handling multiple instances of key=value when state is 'present' with/without exclusive is a bit complex
     #
-    # 1. edit all lines where we have a attr=value pair with a matching value in values[]
-    # 2. edit all the remaing lines where we have a matching attr
-    # 3. delete remaining lines where we have a matching attr
-    # 4. insert missing attr line(s) at the end of the stanza
+    # 1. edit all lines where we have a key=value pair with a matching value in values[]
+    # 2. edit all the remaing lines where we have a matching key
+    # 3. delete remaining lines where we have a matching key
+    # 4. insert missing key line(s) at the end of the stanza
 
-    if state == 'present' and attr:
+    if state == 'present' and key:
         for index, line in enumerate(stanza_lines):
-            if match_attr(attr, line):
-                match = match_attr(attr, line)
+            if match_key(key, line):
+                match = match_key(key, line)
                 if values and match.group(6) in values:
                     matched_value = match.group(6)
                     if not matched_value and allow_no_value:
-                        # replace existing attr with no value line(s)
-                        newline = u'%s\n' % attr
-                        attr_no_value_present = True
+                        # replace existing key with no value line(s)
+                        newline = u'%s\n' % key
+                        key_no_value_present = True
                     else:
-                        # replace existing attr=value line(s)
-                        newline = assignment_format % (attr, matched_value)
+                        # replace existing key=value line(s)
+                        newline = assignment_format % (key, matched_value)
                     (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
                     values.remove(matched_value)
                 elif not values and allow_no_value:
-                    # replace existing attr with no value line(s)
-                    newline = u'%s\n' % attr
+                    # replace existing key with no value line(s)
+                    newline = u'%s\n' % key
                     (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
-                    attr_no_value_present = True
+                    key_no_value_present = True
                     break
 
     if state == 'present' and exclusive and not allow_no_value:
-        # override attr with no value to attr with value if not allow_no_value
+        # override key with no value to key with value if not allow_no_value
         if len(values) > 0:
             for index, line in enumerate(stanza_lines):
-                if not changed_lines[index] and match_active_attr(attr, stanza_lines[index]):
-                    newline = assignment_format % (attr, values.pop(0))
+                if not changed_lines[index] and match_active_key(key, stanza_lines[index]):
+                    newline = assignment_format % (key, values.pop(0))
                     (changed, msg) = update_stanza_line(changed, stanza_lines, index, changed_lines, newline, msg)
                     if len(values) == 0:
                         break
-        # remove all remaining attr occurrences from the rest of the stanza
+        # remove all remaining key occurrences from the rest of the stanza
         for index in range(len(stanza_lines) - 1, 0, -1):
-            if not changed_lines[index] and match_active_attr(attr, stanza_lines[index]):
+            if not changed_lines[index] and match_active_key(key, stanza_lines[index]):
                 del stanza_lines[index]
                 del changed_lines[index]
                 changed = True
-                msg = 'attr changed'
+                msg = 'key changed'
 
     if state == 'present':
-        # insert missing attr line(s) at the end of the stanza
+        # insert missing key line(s) at the end of the stanza
         for index in range(len(stanza_lines), 0, -1):
             # search backwards for previous non-blank or non-comment line
             if not non_blank_non_comment_pattern.match(stanza_lines[index - 1]):
-                if attr and values:
-                    # insert attr line(s)
+                if key and values:
+                    # insert key line(s)
                     for element in values[::-1]:
                         # items are added backwards, so traverse the list backwards to not confuse the user
-                        # otherwise some of their attrs might appear in reverse order for whatever fancy reason ¯\_(ツ)_/¯
+                        # otherwise some of their keys might appear in reverse order for whatever fancy reason ¯\_(ツ)_/¯
                         if element is not None:
-                            # insert attr=value line
-                            stanza_lines.insert(index, assignment_format % (attr, element))
-                            msg = 'attr added'
+                            # insert key=value line
+                            stanza_lines.insert(index, assignment_format % (key, element))
+                            msg = 'key added'
                             changed = True
                         elif element is None and allow_no_value:
-                            # insert attr with no value line
-                            stanza_lines.insert(index, u'%s\n' % attr)
-                            msg = 'attr added'
+                            # insert key with no value line
+                            stanza_lines.insert(index, u'%s\n' % key)
+                            msg = 'key added'
                             changed = True
-                elif attr and not values and allow_no_value and not attr_no_value_present:
-                    # insert attr with no value line(s)
-                    stanza_lines.insert(index, u'%s\n' % attr)
-                    msg = 'attr added'
+                elif key and not values and allow_no_value and not key_no_value_present:
+                    # insert key with no value line(s)
+                    stanza_lines.insert(index, u'%s\n' % key)
+                    msg = 'key added'
                     changed = True
                 break
 
     if state == 'absent':
-        if attr:
+        if key:
             if exclusive:
-                # delete all attr line(s) with given attr and ignore value
-                new_stanza_lines = [line for line in stanza_lines if not (match_active_attr(attr, line))]
+                # delete all key line(s) with given key and ignore value
+                new_stanza_lines = [line for line in stanza_lines if not (match_active_key(key, line))]
                 if stanza_lines != new_stanza_lines:
                     changed = True
-                    msg = 'attr changed'
+                    msg = 'key changed'
                     stanza_lines = new_stanza_lines
             elif not exclusive and len(values) > 0:
-                # delete specified attr=value line(s)
-                new_stanza_lines = [i for i in stanza_lines if not (match_active_attr(attr, i) and match_active_attr(attr, i).group(6) in values)]
+                # delete specified key=value line(s)
+                new_stanza_lines = [i for i in stanza_lines if not (match_active_key(key, i) and match_active_key(key, i).group(6) in values)]
                 if stanza_lines != new_stanza_lines:
                     changed = True
-                    msg = 'attr changed'
+                    msg = 'key changed'
                     stanza_lines = new_stanza_lines
         else:
             # drop the entire stanza
@@ -381,12 +379,12 @@ def do_stanza(module, filename, stanza=None, attr=None, values=None,
 
     if not within_stanza and state == 'present':
         stanza_lines.append(u'[%s]\n' % stanza)
-        msg = 'stanza and attr added'
-        if attr and values:
+        msg = 'stanza and key added'
+        if key and values:
             for value in values:
-                stanza_lines.append(assignment_format % (attr, value))
-        elif attr and not values and allow_no_value:
-            stanza_lines.append(u'%s\n' % attr)
+                stanza_lines.append(assignment_format % (key, value))
+        elif key and not values and allow_no_value:
+            stanza_lines.append(u'%s\n' % key)
         else:
             msg = 'only stanza added'
         changed = True
@@ -406,7 +404,8 @@ def do_stanza(module, filename, stanza=None, attr=None, values=None,
             f.writelines(encoded_stanza_lines)
             f.close()
         except IOError:
-            module.fail_json(msg="Unable to create temporary file %s", traceback=traceback.format_exc())
+            module.fail_json(msg="Unable to create temporary file %s",
+                             traceback=traceback.format_exc())
 
         try:
             module.atomic_move(tmpfile, filename)
@@ -422,8 +421,8 @@ def main():
     module = AnsibleModule(
         argument_spec=dict(
             path=dict(type='path', required=True, aliases=['dest']),
-            stanza=dict(type='str', required=True),
-            attr=dict(type='str'),
+            stanza=dict(type='str', required=True, aliases=['section']),
+            key=dict(type='str', aliases=['option','attribute']),
             value=dict(type='str'),
             values=dict(type='list', elements='str'),
             backup=dict(type='bool', default=False),
@@ -442,7 +441,7 @@ def main():
 
     path = module.params['path']
     stanza = module.params['stanza']
-    attr = module.params['attr']
+    key = module.params['key']
     value = module.params['value']
     values = module.params['values']
     state = module.params['state']
@@ -453,14 +452,16 @@ def main():
     create = module.params['create']
 
     if state == 'present' and not allow_no_value and value is None and not values:
-        module.fail_json(msg="Parameter 'value(s)' must be defined if state=present and allow_no_value=False.")
+        module.fail_json(
+            msg="Parameter 'value(s)' must be defined if state=present and allow_no_value=False.")
 
     if value is not None:
         values = [value]
     elif values is None:
         values = []
 
-    (changed, backup_file, diff, msg) = do_stanza(module, path, stanza, attr, values, state, exclusive, backup, no_extra_spaces, create, allow_no_value)
+    (changed, backup_file, diff, msg) = do_stanza(module, path, stanza, key,
+                                                  values, state, exclusive, backup, no_extra_spaces, create, allow_no_value)
 
     if not module.check_mode and os.path.exists(path):
         file_args = module.load_file_common_arguments(module.params)
