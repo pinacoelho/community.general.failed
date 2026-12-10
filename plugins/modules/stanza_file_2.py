@@ -49,7 +49,7 @@ options:
       - If set (required for changing a I(value)), this is the name of the key.
       - May be omitted if adding/removing a whole I(stanza).
     type: str
-    aliases: [ option attribute ]
+    aliases: [ option, attribute ]
   value:
     description:
       - The string value to be associated with a I(key).
